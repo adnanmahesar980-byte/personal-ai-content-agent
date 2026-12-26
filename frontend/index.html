@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Review your project, generate multilingual LinkedIn drafts, and create a local project report."
+    />
+    <title>Personal AI Content Agent</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="app-header">
+        <a class="brand-lockup" href="#overview" aria-label="Personal AI Content Agent home">
+          <span class="brand-mark" aria-hidden="true">PA</span>
+          <span>
+            <strong>Personal AI</strong>
+            <span class="brand-subtitle">Content Agent</span>
+          </span>
+        </a>
+        <div class="header-status">
+          <span class="eyebrow">Local workspace companion</span>
+          <p id="health-status" class="health-status" role="status" aria-live="polite">
+            Checking backend...
+          </p>
+        </div>
+      </header>
+
+      <div class="app-layout">
+        <nav class="section-nav" aria-label="Main navigation">
+          <span class="nav-label">Workspace</span>
+          <a href="#overview"><span>01</span>Overview</a>
+          <a href="#analysis"><span>02</span>Project details</a>
+          <a href="#report"><span>03</span>Project report</a>
+          <a href="#posts"><span>04</span>LinkedIn drafts</a>
+          <a href="#settings"><span>05</span>Settings</a>
+          <p class="nav-note">Your workspace scan and reports stay on this computer.</p>
+        </nav>
+
+        <div class="main-content">
+          <p id="app-status" role="status" aria-live="polite"></p>
+
+          <div class="page-heading">
+            <div>
+              <p class="eyebrow">Project workspace</p>
+              <h1>Workspace dashboard</h1>
+              <p class="muted">Review project evidence, prepare a post, or create a detailed report.</p>
+            </div>
+            <span id="workspace-connection" class="badge">Waiting for VS Code</span>
+          </div>
+
+          <section id="overview" class="panel workspace-panel" aria-labelledby="overview-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Current workspace</p>
+                <h2 id="overview-heading">Project overview</h2>
+              </div>
+              <label class="project-picker">
+                Selected project
+                <select id="workspace-select" aria-label="Select analyzed project">
+                  <option value="">No analyzed projects</option>
+                </select>
+              </label>
+            </div>
+            <p id="workspace-path" class="muted workspace-path">
+              Open a project in VS Code and run the agent extension's Analyze Current Workspace command.
+            </p>
+            <div class="overview-grid">
+              <div class="stat-card">
+                <span id="post-count" class="stat-value">0</span>
+                <span class="stat-label">Saved LinkedIn drafts</span>
+              </div>
+              <div class="stat-card">
+                <span id="milestone-count" class="stat-value">0</span>
+                <span class="stat-label">Meaningful commit milestones</span>
+              </div>
+              <div class="stat-card">
+                <span id="technology-count" class="stat-value">0</span>
+                <span class="stat-label">Detected technologies</span>
+              </div>
+            </div>
+            <p class="privacy-note">
+              Workspace analysis uses local project metadata. The project report includes the root README when available and is not sent to the AI provider.
+            </p>
+          </section>
+
+          <section id="analysis" class="panel" aria-labelledby="analysis-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Project understanding</p>
+                <h2 id="analysis-heading">Project details</h2>
+              </div>
+              <span id="analysis-date" class="muted"></span>
+            </div>
+            <p id="analysis-summary" class="analysis-summary">
+              Analyze a workspace from VS Code to see project evidence here.
+            </p>
+            <p id="analysis-warnings" class="privacy-note" hidden></p>
+            <div id="technology-list" class="chip-list"></div>
+            <div id="architecture-summary" class="architecture-grid"></div>
+            <div class="analysis-columns">
+              <div class="analysis-column">
+                <h3>Files, modules, and components</h3>
+                <ul id="module-list" class="detail-list"></ul>
+              </div>
+              <div class="analysis-column">
+                <h3>Detected API routes</h3>
+                <ul id="api-route-list" class="detail-list"></ul>
+              </div>
+              <div class="analysis-column">
+                <h3>Recent development evidence</h3>
+                <ul id="milestone-list" class="detail-list"></ul>
+              </div>
+            </div>
+          </section>
+
+          <section id="report" class="panel" aria-labelledby="report-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Local project documentation</p>
+                <h2 id="report-heading">Detailed project report</h2>
+              </div>
+              <div class="report-actions">
+                <button id="generate-report" type="button" disabled>Generate report</button>
+                <a id="download-report" class="button-link secondary" href="/api/workspaces/report/markdown" hidden>
+                  Download Markdown
+                </a>
+              </div>
+            </div>
+            <p class="muted">
+              Refreshes the local metadata scan and creates one <code>data\project_report.md</code> for the selected project. It includes the root README, detected features, frontend, backend/API, technologies, setup, and tests. The README stays local and is not sent to the AI provider. Generating another report replaces this file.
+            </p>
+            <div id="project-report" class="report-content">
+              <p class="empty-state">Analyze a workspace, then generate its report.</p>
+            </div>
+          </section>
+
+          <section id="posts" class="panel" aria-labelledby="posts-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Human review before publishing</p>
+                <h2 id="posts-heading">LinkedIn drafts</h2>
+              </div>
+            </div>
+            <p class="generation-help">
+              Drafts are offered only after an approved VS Code analysis detects a new meaningful Git commit. Choose the change and approve AI sharing before a concise English draft is created. Routine changes are skipped; nothing is published automatically.
+            </p>
+            <div id="post-list" class="post-list"></div>
+          </section>
+
+          <section id="settings" class="panel" aria-labelledby="settings-heading">
+            <p class="eyebrow">Local configuration</p>
+            <h2 id="settings-heading">Settings and privacy</h2>
+            <div class="settings-grid">
+              <div>
+                <h3>AI provider</h3>
+                <p id="ai-provider-status" class="muted">Checking configuration...</p>
+                <p class="muted">Set <code>AI_PROVIDER</code>, <code>AI_API_BASE_URL</code>, <code>AI_API_KEY</code>, and <code>AI_MODEL</code> in your local <code>.env</code>. The key is never shown in this dashboard.</p>
+              </div>
+              <div>
+                <h3>VS Code permission</h3>
+                <p class="muted">The extension offers a scan when a trusted workspace opens or is added. Nothing is scanned until you approve. Run “Personal AI LinkedIn Agent: Analyze Current Workspace” from the Command Palette to rescan.</p>
+              </div>
+              <div>
+                <h3>Markdown storage</h3>
+                <p class="muted">Post files are saved directly under <code>data\linkedin_posts\</code>. Project reports use <code>data\project_report.md</code>.</p>
+              </div>
+              <div>
+                <h3>Publishing</h3>
+                <p class="muted">The agent never publishes to LinkedIn. You review, copy, and publish each post yourself.</p>
+              </div>
+            </div>
+          </section>
+
+          <footer class="app-footer">Private by default · Review every draft · Publish manually</footer>
+        </div>
+      </div>
+      <noscript>JavaScript is required to use the LinkedIn content dashboard.</noscript>
+    </main>
+    <script src="/js/app.js"></script>
+  </body>
+</html>

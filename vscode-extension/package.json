@@ -1,0 +1,44 @@
+{
+  "name": "personal-ai-linkedin-agent",
+  "displayName": "Personal AI LinkedIn Agent",
+  "description": "Analyze a trusted VS Code workspace locally and generate evidence-based LinkedIn drafts.",
+  "version": "0.1.0",
+  "publisher": "personal",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onCommand:personalAiLinkedInAgent.analyzeWorkspace"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "personalAiLinkedInAgent.analyzeWorkspace",
+        "title": "Personal AI LinkedIn Agent: Analyze Current Workspace"
+      }
+    ],
+    "configuration": {
+      "title": "Personal AI LinkedIn Agent",
+      "properties": {
+        "personalAiLinkedInAgent.apiUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8000",
+          "description": "Local FastAPI address for the Personal AI LinkedIn Agent."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.7.2"
+  }
+}
