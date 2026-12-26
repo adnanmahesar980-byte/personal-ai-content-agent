@@ -289,8 +289,7 @@ class LinkedInPostService:
             raise APIException(404, "linkedin_post_not_found", "Post not found")
         return updated_post
 
-    @staticmethod
-    def _response(post: dict[str, Any]) -> dict[str, Any]:
+    def _response(self, post: dict[str, Any]) -> dict[str, Any]:
         try:
             evidence = json.loads(post["evidence_json"])
         except (json.JSONDecodeError, TypeError):

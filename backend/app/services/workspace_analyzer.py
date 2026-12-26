@@ -156,7 +156,7 @@ class WorkspaceAnalyzer:
                     "Some source files could not be decoded or parsed; their component metadata may be incomplete."
                 )
 
-        dependencies, manifest_warnings = self._dependencies(root)
+        dependencies, manifest_warnings = self._dependencies(root, file_paths)
         analysis_warnings.extend(manifest_warnings)
         if scan_limited:
             analysis_warnings.append(
@@ -366,14 +366,24 @@ class WorkspaceAnalyzer:
         return True
 
     @staticmethod
-    def _dependencies(root: Path) -> tuple[list[str], list[str]]:
+    def _dependencies(
+        root: Path,
+        source_files: list[Path],
+    ) -> tuple[list[str], list[str]]:
         names: set[str] = set()
         warnings: list[str] = []
-        package_json = root / "package.json"
-        package_text = _read_small_manifest(package_json)
-        if package_text is None and package_json.exists() and not package_json.is_symlink():
-            warnings.append("package.json was too large or could not be read.")
-        if package_text is not None:
+        package_manifests = {root / "package.json"}
+        for source_file in source_files:
+            directory = root / source_file.parent
+            while directory != root:
+                package_manifests.add(directory / "package.json")
+                directory = directory.parent
+        for package_json in sorted(package_manifests):
+            package_text = _read_small_manifest(package_json)
+            if package_text is None:
+                if package_json.exists() and not package_json.is_symlink():
+                    warnings.append("A package.json manifest was too large or could not be read.")
+                continue
             try:
                 manifest = json.loads(package_text)
             except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -383,7 +393,7 @@ class WorkspaceAnalyzer:
                     values = manifest.get(section, {})
                     if isinstance(values, dict):
                         names.update(str(name) for name in values)
-            elif package_json.exists():
+            else:
                 warnings.append("A package.json manifest could not be parsed.")
 
         pyproject = root / "pyproject.toml"

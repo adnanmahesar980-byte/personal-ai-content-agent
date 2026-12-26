@@ -54,12 +54,16 @@ class WorkspaceService:
                 for change in analysis.get("recent_changes", [])
                 if change.get("commit_hash")
             }
-        newly_detected_changes = [
-            change
-            for change in analysis.get("recent_changes", [])
-            if change.get("commit_hash") not in previous_hashes
-            and is_meaningful_progress(change)
-        ]
+        newly_detected_changes = (
+            [
+                change
+                for change in analysis.get("recent_changes", [])
+                if change.get("commit_hash") not in previous_hashes
+                and is_meaningful_progress(change)
+            ]
+            if previous
+            else []
+        )
         pending_changes = previous_analysis.get("pending_meaningful_changes", [])
         pending_by_hash = {
             change.get("commit_hash"): change

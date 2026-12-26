@@ -114,7 +114,7 @@ def test_manual_linkedin_post_edit_markdown_status_and_delete(tmp_path):
     assert len(markdown_files) == 1
     assert markdown_files[0].parent.name == "LinkedIn post"
     assert markdown_files[0].parent.parent.parent == markdown_store.posts_directory
-    assert "sample-project" in markdown_files[0].name
+    assert markdown_files[0].parent.parent.name == "sample-project"
     report_date = markdown_files[0].stem.split("_")[1]
     assert date.fromisoformat(report_date).isoformat() == report_date
 
