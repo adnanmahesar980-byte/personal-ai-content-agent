@@ -145,7 +145,7 @@
               </div>
             </div>
             <p class="generation-help">
-              Drafts are offered only after an approved VS Code analysis detects a new meaningful Git commit. Choose the change and approve AI sharing before a concise English draft is created. Routine changes are skipped; nothing is published automatically.
+              The VS Code extension automatically checks trusted open workspaces for new meaningful Git commits and can create up to three English drafts per day. Compact project and commit metadata is sent to your configured AI provider without per-draft prompts. Drafts stay local for your review; nothing is published automatically.
             </p>
             <div id="post-list" class="post-list"></div>
           </section>
@@ -161,7 +161,7 @@
               </div>
               <div>
                 <h3>VS Code permission</h3>
-                <p class="muted">The extension offers a scan when a trusted workspace opens or is added. Nothing is scanned until you approve. Run “Personal AI LinkedIn Agent: Analyze Current Workspace” from the Command Palette to rescan.</p>
+                <p class="muted">The extension automatically monitors trusted open workspaces while VS Code is running. Disable automatic drafts with the personalAiLinkedInAgent.autoDraftsEnabled setting. Run “Personal AI LinkedIn Agent: Analyze Current Workspace” from the Command Palette for a manual scan.</p>
               </div>
               <div>
                 <h3>Markdown storage</h3>

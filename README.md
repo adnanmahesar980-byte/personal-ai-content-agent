@@ -6,18 +6,22 @@ Publishing remains manual.
 
 ## Scope
 
-- Detect and analyze a trusted VS Code workspace after explicit approval.
+- Automatically analyze currently open trusted VS Code workspaces while the
+  extension host is running. The extension checks for new progress immediately
+  and then every 60 seconds.
 - Inspect bounded project file structure, dependency manifests, Python imports
   and route declarations, frontend component names, and recent Git subjects and
   changed paths.
 - Exclude environment files, credentials, key material, secret-named paths,
   dependency folders, generated outputs, symlinks, and oversized files.
-- Detect new meaningful Git commits after an approved workspace analysis and
-  offer a draft only for changes such as features, integrations, architecture,
-  reliability, performance, documentation, or automation improvements.
-- Require separate approval before sending project metadata to the configured
-  AI provider. Drafts are concise, professional, and written in English;
-  unsupported challenges and next steps are omitted.
+- Establish a Git baseline on the first scan, then automatically create up to
+  three drafts per day for new meaningful commits, such as features,
+  integrations, architecture, reliability, performance, documentation, or
+  automation improvements.
+- Send only compact project and selected-commit metadata to the configured AI
+  provider for automatic drafts. No per-draft approval prompt is shown.
+  Drafts are concise, professional, and written in English; unsupported
+  challenges and next steps are omitted.
 - Save each post as a Markdown file under
   `data\linkedin_posts\<project-name>\LinkedIn post\post_<YYYY-MM-DD>_<feature>_<id>.md`.
 - Generate a detailed local project report in the dashboard and save it as
@@ -25,6 +29,8 @@ Publishing remains manual.
   detected features, frontend, backend/API, technologies, setup, and tests.
 - Let you inspect, edit, regenerate, copy, download, and manually mark posts.
 - Never publish or upload posts automatically; you review and publish them.
+- Disable automatic drafts with the VS Code setting
+  `personalAiLinkedInAgent.autoDraftsEnabled` if you want to pause monitoring.
 
 There is no task management, daily planning, achievement tracking, daily
 reporting, notification, scheduling, employee monitoring, or automatic LinkedIn
@@ -75,14 +81,14 @@ cd ..
 ```
 
 Choose **Run LinkedIn Agent Extension** in VS Code's Run and Debug selector and
-press `F5`. In the Extension Development Host, open a project folder, then run
-**Personal AI LinkedIn Agent: Analyze Current Workspace** from the Command
-Palette to rescan it. You must approve each workspace scan. The first scan
-establishes the Git baseline and does not offer old commits for drafts. Later approved scans check for new meaningful commits and preserve any
-unhandled candidates across scans. Select one or more changes, then approve
-separately before sending metadata to the AI provider. Each selected change
-produces its own draft. Dismissing a prompt creates no draft. The backend must
-already be running locally.
+press `F5`. In the Extension Development Host, open a trusted project. The
+extension begins local monitoring automatically; no scan or draft approval
+prompts are shown in automatic mode. The first scan establishes the Git
+baseline and does not draft older commits. Each later meaningful commit can
+produce one draft, up to three per day; remaining candidates stay queued.
+The backend and AI provider must be running/configured. The
+**Personal AI LinkedIn Agent: Analyze Current Workspace** command remains
+available for a manual scan, with its confirmation and per-draft consent flow.
 
 ## Privacy and AI use
 
@@ -91,10 +97,12 @@ extract Python imports/routes and JavaScript/TypeScript component names; it
 keeps structured names and metadata, not source bodies. Git subjects are
 redacted for common credentials, and sensitive changed paths are excluded.
 
-The AI provider receives no workspace path and no source file body. After your
-approval, each AI request receives the project summary, detected technologies,
-architecture metadata, and only the selected redacted commit subject and
-changed paths.
+Automatic mode sends the project summary, detected technologies, architecture
+metadata, and the selected redacted commit subject and changed relative paths
+to the configured provider without a per-draft prompt. It does not send source
+file bodies, `.env` contents, secrets, or absolute workspace paths. Turn off
+`personalAiLinkedInAgent.autoDraftsEnabled` to stop automatic scans and AI
+requests. Manual scans retain their explicit approval flow.
 Posts are never sent to LinkedIn by the app.
 
 ## Local reports and Markdown posts

@@ -29,6 +29,11 @@
           "type": "string",
           "default": "http://127.0.0.1:8000",
           "description": "Local FastAPI address for the Personal AI LinkedIn Agent."
+        },
+        "personalAiLinkedInAgent.autoDraftsEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically analyze trusted workspaces and create up to three local LinkedIn drafts per day from new meaningful Git commits."
         }
       }
     }

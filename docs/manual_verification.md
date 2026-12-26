@@ -15,39 +15,40 @@ Open `http://127.0.0.1:8000`. Confirm the health indicator is online and the
 AI provider configuration state is accurate. Do not paste `.env` contents into
 issue reports or chat.
 
-## Connect a workspace
+## Verify automatic monitoring
 
 1. Install and compile the extension as shown in the README.
 2. Start **Run LinkedIn Agent Extension** with `F5`.
 3. In the Extension Development Host, open a trusted project.
-4. Run **Personal AI LinkedIn Agent: Analyze Current Workspace**.
-5. Review the confirmation prompt and approve the local scan.
-6. Confirm the dashboard shows the selected project, languages, detected
-   modules/routes, and Git commit subjects/changed paths.
+4. Confirm the extension begins monitoring without an approval prompt. The
+   first scan establishes a baseline and does not draft existing commits.
+5. Confirm the dashboard shows the analyzed project, detected modules/routes,
+   and Git commit subjects/changed paths.
 
 Check that environment files, key files, dependency folders, and symlinks are
 not listed. The source scanner does not retain source bodies.
 
-## Generate and review a post
+## Verify automatic draft generation
 
 1. Configure an OpenAI-compatible provider in `.env`.
-2. Confirm the first approved scan establishes a Git baseline and does not
-   offer old commits for drafts.
-3. Add a new Git commit whose subject and changed files describe a meaningful
+2. Make a new Git commit whose subject and changed files describe a meaningful
    feature, integration, architecture, reliability, performance, documentation,
-   or automation improvement. Rescan from VS Code.
-4. Confirm the extension offers a draft only for that new meaningful work.
-   Dismiss the prompt and confirm no post is created.
-5. Select one or more changes, review the AI-sharing disclosure, and approve.
-   Confirm each selection produces its own English draft. Confirm no draft is
-   created if consent is declined.
-6. Leave one candidate unselected, rescan, and confirm it remains available.
-   Confirm a generic commit such as `updates` or `wip` does not offer a draft.
-7. Confirm the Markdown file is saved separately at
+   or automation improvement.
+3. Wait up to 60 seconds. Confirm one English draft is created without a
+   prompt and saved as a Markdown file at
    `data\linkedin_posts\<project-name>\LinkedIn post\post_<date>_<feature>_<id>.md`.
-8. Open the draft, edit and save it, and confirm the Markdown file updates.
-9. Test copy/open, regenerate, save-for-later, delete, and manual posted
-    status. Confirm nothing is automatically published or uploaded to LinkedIn.
+4. Confirm a generic commit such as `updates` or `wip` does not create a draft.
+5. Confirm no more than three automatic drafts are created per day; additional
+   candidates remain queued for a later day.
+6. Confirm provider requests contain no source bodies, `.env` contents, secrets,
+   or absolute workspace paths. Drafts remain local and are never published.
+7. In VS Code settings, turn off
+   `personalAiLinkedInAgent.autoDraftsEnabled` and confirm automatic monitoring
+   stops.
+8. Run **Personal AI LinkedIn Agent: Analyze Current Workspace** to verify the
+   manual scan still asks for approval. Review, edit, copy/open, regenerate,
+   save-for-later, delete, and mark a post manually; confirm none is published
+   automatically.
 
 ## Project report
 
