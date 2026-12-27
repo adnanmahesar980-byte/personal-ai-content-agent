@@ -57,5 +57,9 @@ def download_workspace_report(
     return PlainTextResponse(
         service.markdown_report(),
         media_type="text/markdown",
-        headers={"Content-Disposition": 'attachment; filename="project_report.md"'},
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{service.markdown_report_filename()}"'
+            )
+        },
     )

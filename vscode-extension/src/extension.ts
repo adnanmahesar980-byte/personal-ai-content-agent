@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import * as path from "path";
 
 interface WorkspaceAnalysis {
   project_name: string;
@@ -14,6 +15,11 @@ interface MeaningfulChange {
   commit_hash: string;
   subject: string;
   changed_files: string[];
+  diff_stats?: {
+    files_changed: number;
+    insertions: number;
+    deletions: number;
+  };
 }
 
 interface GeneratedPost {
@@ -21,18 +27,24 @@ interface GeneratedPost {
   markdown_absolute_path: string;
 }
 
-interface DailyDraftUsage {
-  date: string;
-  count: number;
+interface AutomaticDraftUsage {
+  local_date: string;
+  drafts_used: number;
+  standard_draft_used: boolean;
+  extra_draft_used: boolean;
+  extra_approval_available: boolean;
+  standard_daily_limit: number;
+  daily_maximum_with_approval: number;
 }
 
-const AUTOMATIC_DRAFT_LIMIT = 3;
-const AUTOMATIC_DRAFT_USAGE_KEY = "automaticDraftUsage";
-const AUTOMATIC_MONITOR_INTERVAL_MS = 60_000;
 const AUTOMATIC_ERROR_NOTICE_INTERVAL_MS = 5 * 60_000;
+const AUTOMATIC_MONITOR_DEBOUNCE_MS = 500;
 
 let automaticMonitorInProgress = false;
 let automaticOutput: vscode.OutputChannel | undefined;
+let statusBarItem: vscode.StatusBarItem | undefined;
+let automaticMonitorTimer: ReturnType<typeof setTimeout> | undefined;
+let gitWatcherDisposables: vscode.Disposable | undefined;
 const lastAutomaticErrorNotices = new Map<string, number>();
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -40,32 +52,187 @@ export function activate(context: vscode.ExtensionContext): void {
     "Personal AI Content Agent",
   );
   context.subscriptions.push(automaticOutput);
+  statusBarItem = vscode.window.createStatusBarItem(
+    vscode.StatusBarAlignment.Left,
+    100,
+  );
+  statusBarItem.text = "$(sync~spin) LinkedIn Agent";
+  statusBarItem.tooltip = "Checking the local Personal AI Content Agent API";
+  statusBarItem.command = "personalAiLinkedInAgent.refreshStatus";
+  statusBarItem.show();
+  context.subscriptions.push(statusBarItem);
 
   const command = vscode.commands.registerCommand(
     "personalAiLinkedInAgent.analyzeWorkspace",
     analyzeCurrentWorkspace,
   );
   context.subscriptions.push(command);
+  const refreshStatus = vscode.commands.registerCommand(
+    "personalAiLinkedInAgent.refreshStatus",
+    () => refreshStatusBar(),
+  );
+  context.subscriptions.push(refreshStatus);
 
   context.subscriptions.push(
-    vscode.workspace.onDidChangeWorkspaceFolders(() =>
-      void runAutomaticMonitoring(context),
-    ),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      updateGitWatchers(context);
+      scheduleAutomaticMonitoring(context);
+    }),
   );
   context.subscriptions.push(
-    vscode.workspace.onDidGrantWorkspaceTrust(() =>
-      void runAutomaticMonitoring(context),
-    ),
+    vscode.workspace.onDidGrantWorkspaceTrust(() => {
+      updateGitWatchers(context);
+      scheduleAutomaticMonitoring(context);
+    }),
   );
-  const monitor = setInterval(
-    () => void runAutomaticMonitoring(context),
-    AUTOMATIC_MONITOR_INTERVAL_MS,
-  );
-  context.subscriptions.push({ dispose: () => clearInterval(monitor) });
+  context.subscriptions.push({
+    dispose: () => {
+      if (automaticMonitorTimer) {
+        clearTimeout(automaticMonitorTimer);
+      }
+      gitWatcherDisposables?.dispose();
+    },
+  });
+  updateGitWatchers(context);
+  void refreshStatusBar();
   void runAutomaticMonitoring(context);
 }
 
 export function deactivate(): void {}
+
+class LocalAPIError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+async function requestLocalApi<T>(
+  apiUrl: URL,
+  route: string,
+  options?: RequestInit,
+): Promise<T> {
+  const response = await fetch(
+    `${apiUrl.toString().replace(/\/+$/, "")}${route}`,
+    options,
+  );
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    if (!response.ok) {
+      throw new LocalAPIError(`Local agent returned HTTP ${response.status}`);
+    }
+    throw new LocalAPIError("The local agent returned invalid JSON");
+  }
+
+  if (!response.ok) {
+    const error = asRecord(asRecord(payload)?.error);
+    throw new LocalAPIError(
+      typeof error?.message === "string"
+        ? error.message
+        : `Local agent returned HTTP ${response.status}`,
+      typeof error?.code === "string" ? error.code : undefined,
+    );
+  }
+  if (!asRecord(payload)) {
+    throw new LocalAPIError("The local agent returned an invalid response");
+  }
+  return payload as T;
+}
+
+async function refreshStatusBar(): Promise<void> {
+  if (!statusBarItem) {
+    return;
+  }
+  try {
+    const apiUrl = getLocalApiUrl();
+    const health = await requestLocalApi<{ status: string }>(
+      apiUrl,
+      "/api/health",
+    );
+    try {
+      const usage = await getAutomaticDraftUsage(apiUrl);
+      const autoDraftsEnabled = vscode.workspace
+        .getConfiguration("personalAiLinkedInAgent")
+        .get<boolean>("autoDraftsEnabled", true);
+      statusBarItem.text = autoDraftsEnabled
+        ? `$(check) LinkedIn Agent ${usage.drafts_used}/${usage.daily_maximum_with_approval}`
+        : `$(circle-slash) LinkedIn Agent ${usage.drafts_used}/${usage.daily_maximum_with_approval}`;
+      statusBarItem.tooltip =
+        `${health.status}: local API online. ` +
+        `${usage.drafts_used} draft(s) used today; the second requires a reason. ` +
+        (autoDraftsEnabled
+          ? "Automatic monitoring is enabled. Click to refresh."
+          : "Automatic monitoring is disabled. Click to refresh.");
+    } catch (error) {
+      statusBarItem.text = "$(check) LinkedIn Agent · quota unavailable";
+      statusBarItem.tooltip =
+        `Local API is online, but draft usage could not be loaded: ${describeError(error)}`;
+    }
+  } catch {
+    statusBarItem.text = "$(error) LinkedIn Agent · offline";
+    statusBarItem.tooltip =
+      "The local FastAPI service is unavailable. Click to retry.";
+  }
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : "Unexpected local agent error";
+}
+
+function updateGitWatchers(
+  context: vscode.ExtensionContext,
+): void {
+  if (gitWatcherDisposables) {
+    gitWatcherDisposables.dispose();
+    const previousIndex = context.subscriptions.indexOf(gitWatcherDisposables);
+    if (previousIndex >= 0) {
+      context.subscriptions.splice(previousIndex, 1);
+    }
+  }
+  gitWatcherDisposables = undefined;
+  if (!vscode.workspace.isTrusted) {
+    return;
+  }
+
+  const disposables: vscode.Disposable[] = [];
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    for (const pattern of [".git/HEAD", ".git/logs/HEAD"]) {
+      const watcher = vscode.workspace.createFileSystemWatcher(
+        new vscode.RelativePattern(folder, pattern),
+      );
+      disposables.push(
+        watcher,
+        watcher.onDidCreate(() => scheduleAutomaticMonitoring(context)),
+        watcher.onDidChange(() => scheduleAutomaticMonitoring(context)),
+        watcher.onDidDelete(() => scheduleAutomaticMonitoring(context)),
+      );
+    }
+  }
+  gitWatcherDisposables = vscode.Disposable.from(...disposables);
+  context.subscriptions.push(gitWatcherDisposables);
+}
+
+function scheduleAutomaticMonitoring(
+  context: vscode.ExtensionContext,
+): void {
+  if (automaticMonitorTimer) {
+    clearTimeout(automaticMonitorTimer);
+  }
+  automaticMonitorTimer = setTimeout(() => {
+    automaticMonitorTimer = undefined;
+    void runAutomaticMonitoring(context);
+  }, AUTOMATIC_MONITOR_DEBOUNCE_MS);
+}
 
 async function analyzeCurrentWorkspace(): Promise<void> {
   if (!vscode.workspace.isTrusted) {
@@ -157,25 +324,38 @@ async function requestWorkspaceAnalysis(
   apiUrl: URL,
   folder: vscode.WorkspaceFolder,
 ): Promise<WorkspaceAnalysis> {
-  const response = await fetch(
-    `${apiUrl.toString().replace(/\/+$/, "")}/api/workspaces/analyze`,
+  const payload = await requestLocalApi<WorkspaceAnalysis>(
+    apiUrl,
+    "/api/workspaces/analyze",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ workspace_path: folder.uri.fsPath }),
     },
   );
-  const payload = (await response.json()) as
-    | WorkspaceAnalysis
-    | { error?: { message?: string } };
-  if (!response.ok) {
-    const message = "error" in payload ? payload.error?.message : undefined;
-    throw new Error(message || `Local agent returned HTTP ${response.status}`);
-  }
-  if (!("analysis" in payload)) {
+  if (
+    !payload.analysis ||
+    !Array.isArray(payload.analysis.technologies) ||
+    !Array.isArray(payload.pending_meaningful_changes)
+  ) {
     throw new Error("The local agent returned an invalid workspace response");
   }
   return payload;
+}
+
+async function getAutomaticDraftUsage(apiUrl: URL): Promise<AutomaticDraftUsage> {
+  const usage = await requestLocalApi<AutomaticDraftUsage>(
+    apiUrl,
+    "/api/linkedin-posts/automatic-usage",
+  );
+  if (
+    typeof usage.local_date !== "string" ||
+    typeof usage.drafts_used !== "number" ||
+    typeof usage.extra_approval_available !== "boolean"
+  ) {
+    throw new Error("The local agent returned invalid daily draft usage");
+  }
+  return usage;
 }
 
 async function offerMeaningfulChangeDrafts(
@@ -208,22 +388,53 @@ async function offerMeaningfulChangeDrafts(
     return;
   }
 
-  const approval = await vscode.window.showWarningMessage(
-    `Create ${selections.length} separate English draft${selections.length === 1 ? "" : "s"} for the selected meaningful changes? With your approval, each AI request receives the project summary, detected technologies, architecture metadata, and only its selected redacted commit subject and changed relative paths. Source file contents and the absolute workspace path are not sent. Drafts are saved locally for you to review; nothing is published.`,
-    { modal: true },
-    "Approve and Generate Draft",
-  );
-  if (approval !== "Approve and Generate Draft") {
-    return;
-  }
-
   for (const selection of selections) {
     try {
+      const usage = await getAutomaticDraftUsage(apiUrl);
+      if (usage.drafts_used >= usage.daily_maximum_with_approval) {
+        void vscode.window.showWarningMessage(
+          "Today's two-draft maximum has been reached. The remaining commit stays pending.",
+        );
+        return;
+      }
+      const forceApprove = usage.drafts_used >= usage.standard_daily_limit;
+      let approvalReason = "";
+      if (forceApprove) {
+        const reason = await vscode.window.showInputBox({
+          prompt: "Give a reason to approve today's second AI-generated draft",
+          placeHolder: "For example, a time-sensitive release milestone",
+          ignoreFocusOut: true,
+          validateInput: (value) =>
+            value.trim() ? undefined : "A reason is required for a second draft.",
+        });
+        if (!reason?.trim()) {
+          return;
+        }
+        approvalReason = reason.trim();
+      }
+      const approval = await vscode.window.showWarningMessage(
+        `Send the selected redacted commit metadata to your configured AI provider and save a local English draft? Source file contents and the absolute workspace path are not sent. ${
+          forceApprove
+            ? `This is today's second draft. Approval reason: ${approvalReason}`
+            : "This uses today's standard draft allowance."
+        } Nothing will be published.`,
+        { modal: true },
+        forceApprove ? "Approve Second Draft" : "Approve and Generate Draft",
+      );
+      if (
+        approval !==
+        (forceApprove ? "Approve Second Draft" : "Approve and Generate Draft")
+      ) {
+        continue;
+      }
       const payload = await generateDraftForChange(
         apiUrl,
         workspaceProjectId,
         selection.change,
+        forceApprove,
+        approvalReason,
       );
+      await refreshStatusBar();
       const markdownPath = vscode.Uri.file(payload.markdown_absolute_path);
       void vscode.window.showInformationMessage(
         `Draft created. Review and edit it at ${markdownPath.fsPath}; it has not been published.`,
@@ -254,9 +465,12 @@ async function generateDraftForChange(
   apiUrl: URL,
   projectId: number,
   change: MeaningfulChange,
+  forceApprove = false,
+  approvalReason = "",
 ): Promise<GeneratedPost> {
-  const response = await fetch(
-    `${apiUrl.toString().replace(/\/+$/, "")}/api/linkedin-posts/generate`,
+  const payload = await requestLocalApi<GeneratedPost>(
+    apiUrl,
+    "/api/linkedin-posts/generate",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -267,17 +481,12 @@ async function generateDraftForChange(
         focus_commit_hash: change.commit_hash,
         ai_consent: true,
         user_context: "",
+        force_approve: forceApprove,
+        approval_reason: approvalReason,
       }),
     },
   );
-  const payload = (await response.json()) as
-    | GeneratedPost
-    | { error?: { message?: string } };
-  if (!response.ok) {
-    const message = "error" in payload ? payload.error?.message : undefined;
-    throw new Error(message || `Local agent returned HTTP ${response.status}`);
-  }
-  if (!("markdown_absolute_path" in payload)) {
+  if (typeof payload.markdown_absolute_path !== "string") {
     throw new Error("The local agent returned an invalid LinkedIn draft response");
   }
   return payload;
@@ -286,31 +495,39 @@ async function generateDraftForChange(
 async function runAutomaticMonitoring(
   context: vscode.ExtensionContext,
 ): Promise<void> {
-  if (automaticMonitorInProgress || !vscode.workspace.isTrusted) {
+  if (automaticMonitorInProgress) {
     return;
   }
-  const configuration = vscode.workspace.getConfiguration(
-    "personalAiLinkedInAgent",
-  );
-  if (!configuration.get<boolean>("autoDraftsEnabled", true)) {
-    return;
-  }
-  const folders = vscode.workspace.workspaceFolders ?? [];
-  if (folders.length === 0) {
+  if (!vscode.workspace.isTrusted) {
+    if (statusBarItem) {
+      statusBarItem.text = "$(shield) LinkedIn Agent · trust workspace";
+      statusBarItem.tooltip =
+        "Trust this workspace to enable local metadata analysis.";
+    }
     return;
   }
 
   automaticMonitorInProgress = true;
   try {
     const apiUrl = getLocalApiUrl();
+    await refreshStatusBar();
+    const configuration = vscode.workspace.getConfiguration(
+      "personalAiLinkedInAgent",
+    );
+    if (!configuration.get<boolean>("autoDraftsEnabled", true)) {
+      return;
+    }
+    const folders = vscode.workspace.workspaceFolders ?? [];
     for (const folder of folders) {
       try {
-        await analyzeAndDraftAutomatically(context, apiUrl, folder);
+        await analyzeAndDraftAutomatically(apiUrl, folder);
       } catch (error) {
+        await refreshStatusBar();
         reportAutomaticFailure(folder.name, error);
       }
     }
   } catch (error) {
+    await refreshStatusBar();
     reportAutomaticFailure("workspace monitor", error);
   } finally {
     automaticMonitorInProgress = false;
@@ -318,7 +535,6 @@ async function runAutomaticMonitoring(
 }
 
 async function analyzeAndDraftAutomatically(
-  context: vscode.ExtensionContext,
   apiUrl: URL,
   folder: vscode.WorkspaceFolder,
 ): Promise<void> {
@@ -329,70 +545,27 @@ async function analyzeAndDraftAutomatically(
   }
 
   for (const change of changes) {
-    const reservedDate = await reserveAutomaticDraftSlot(context);
-    if (!reservedDate) {
+    const usage = await getAutomaticDraftUsage(apiUrl);
+    if (usage.drafts_used >= usage.standard_daily_limit) {
       automaticOutput?.appendLine(
-        `Daily automatic draft limit reached; remaining changes for "${folder.name}" are queued.`,
+        `Today's standard draft allowance is used; remaining changes for "${folder.name}" are queued for explicit approval or a later day.`,
       );
       return;
     }
-    try {
-      const post = await generateDraftForChange(
-        apiUrl,
-        workspace.project_id,
-        change,
-      );
-      automaticOutput?.appendLine(
-        `Saved automatic draft "${post.title}" for "${folder.name}".`,
-      );
-      void vscode.window.showInformationMessage(
-        `LinkedIn draft saved automatically: ${post.title}`,
-      );
-    } catch (error) {
-      await releaseAutomaticDraftSlot(context, reservedDate);
-      throw error;
-    }
+    const post = await generateDraftForChange(
+      apiUrl,
+      workspace.project_id,
+      change,
+    );
+    automaticOutput?.appendLine(
+      `Saved automatic draft "${post.title}" for "${folder.name}".`,
+    );
+    void vscode.window.showInformationMessage(
+      `LinkedIn draft saved automatically: ${post.title}`,
+    );
+    await refreshStatusBar();
+    return;
   }
-}
-
-async function reserveAutomaticDraftSlot(
-  context: vscode.ExtensionContext,
-): Promise<string | undefined> {
-  const today = localDateKey();
-  const current = context.globalState.get<DailyDraftUsage>(
-    AUTOMATIC_DRAFT_USAGE_KEY,
-  );
-  const count = current?.date === today ? current.count : 0;
-  if (count >= AUTOMATIC_DRAFT_LIMIT) {
-    return undefined;
-  }
-  await context.globalState.update(AUTOMATIC_DRAFT_USAGE_KEY, {
-    date: today,
-    count: count + 1,
-  } satisfies DailyDraftUsage);
-  return today;
-}
-
-async function releaseAutomaticDraftSlot(
-  context: vscode.ExtensionContext,
-  reservedDate: string,
-): Promise<void> {
-  const current = context.globalState.get<DailyDraftUsage>(
-    AUTOMATIC_DRAFT_USAGE_KEY,
-  );
-  if (current?.date === reservedDate && current.count > 0) {
-    await context.globalState.update(AUTOMATIC_DRAFT_USAGE_KEY, {
-      date: reservedDate,
-      count: current.count - 1,
-    } satisfies DailyDraftUsage);
-  }
-}
-
-function localDateKey(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
 }
 
 function reportAutomaticFailure(target: string, error: unknown): void {

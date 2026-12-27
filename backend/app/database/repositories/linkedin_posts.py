@@ -18,6 +18,7 @@ class LinkedInPostRepository:
         category: str,
         content: str,
         evidence: dict[str, Any],
+        quota_reservation_id: str | None = None,
     ) -> dict[str, Any] | None:
         with self.database.transaction() as connection:
             project = connection.execute(
@@ -48,9 +49,22 @@ class LinkedInPostRepository:
                     json.dumps(evidence, ensure_ascii=True),
                 ),
             )
+            post_id = cursor.lastrowid
+            if quota_reservation_id is not None:
+                quota_cursor = connection.execute(
+                    """
+                    UPDATE automatic_draft_reservations
+                    SET status = 'consumed',
+                        post_id = ?
+                    WHERE reservation_id = ? AND status = 'reserved'
+                    """,
+                    (post_id, quota_reservation_id),
+                )
+                if quota_cursor.rowcount != 1:
+                    raise RuntimeError("The daily draft quota reservation is no longer available")
             row = connection.execute(
                 self._query("WHERE draft.id = ?"),
-                (cursor.lastrowid,),
+                (post_id,),
             ).fetchone()
         return self._decode_row(row) if row else None
 

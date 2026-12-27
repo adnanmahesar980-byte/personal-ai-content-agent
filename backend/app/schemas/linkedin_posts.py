@@ -27,6 +27,18 @@ class LinkedInPostGenerate(BaseModel):
     focus_commit_hash: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
     ai_consent: bool
     user_context: str = Field(default="", max_length=2000)
+    force_approve: bool = False
+    approval_reason: str = Field(default="", max_length=500)
+
+
+class AutomaticDraftUsageResponse(BaseModel):
+    local_date: str
+    drafts_used: int
+    standard_draft_used: bool
+    extra_draft_used: bool
+    extra_approval_available: bool
+    standard_daily_limit: int
+    daily_maximum_with_approval: int
 
 
 class LinkedInPostRegenerate(BaseModel):
@@ -64,6 +76,8 @@ class LinkedInPostResponse(BaseModel):
     category: LinkedInPostCategory
     output_language: LinkedInPostLanguage | None
     focus_commit_hash: str | None
+    focus_subject: str | None
+    focus_changed_files: list[str] = Field(default_factory=list)
     content: str
     markdown_path: str
     markdown_absolute_path: str

@@ -4,6 +4,10 @@ import json
 from typing import Any
 
 from app.api.errors import APIException
+from app.database.repositories.draft_quota import (
+    AutomaticDraftQuotaRepository,
+    DailyDraftQuotaError,
+)
 from app.database.repositories.linkedin_posts import LinkedInPostRepository
 from app.database.repositories.workspace_analyses import WorkspaceAnalysisRepository
 from app.services.ai_post_generator import AIPostGenerator
@@ -23,6 +27,7 @@ class LinkedInPostService:
         self.workspace_repository = workspace_repository
         self.markdown_store = markdown_store
         self.generator = generator
+        self.draft_quota = AutomaticDraftQuotaRepository(repository.database)
 
     def list(self) -> list[dict[str, Any]]:
         return [self._response(self._ensure_markdown(post)) for post in self.repository.list()]
@@ -53,6 +58,8 @@ class LinkedInPostService:
         focus_commit_hash: str,
         ai_consent: bool,
         user_context: str,
+        force_approve: bool = False,
+        approval_reason: str = "",
     ) -> dict[str, Any]:
         if not ai_consent:
             raise APIException(
@@ -75,34 +82,70 @@ class LinkedInPostService:
                 "A LinkedIn draft already exists for this meaningful project change",
             )
         focus_change = self._focus_change(analysis, focus_commit_hash)
-        generated = self.generator.generate(
-            analysis,
-            category,
-            user_context,
-            output_language,
-            focus_change,
-        )
-        evidence = self.generator.evidence_for(
-            analysis,
-            user_context,
-            output_language,
-            focus_change,
-        )
-        post = self.repository.create(
-            workspace["project_id"],
-            generated["title"],
-            category,
-            generated["content"],
-            evidence,
-        )
-        if post is None:
-            raise APIException(404, "workspace_project_not_found", "Project not found")
-        response = self._response(self._ensure_markdown(post, refresh=True))
+        try:
+            reservation = self.draft_quota.reserve(
+                project_id,
+                focus_commit_hash,
+                force_approve,
+                approval_reason,
+            )
+        except DailyDraftQuotaError as error:
+            raise APIException(error.status_code, error.code, str(error)) from error
+
+        post_created = False
+        try:
+            generated = self.generator.generate(
+                analysis,
+                category,
+                user_context,
+                output_language,
+                focus_change,
+            )
+            evidence = self.generator.evidence_for(
+                analysis,
+                user_context,
+                output_language,
+                focus_change,
+            )
+            evidence["automatic_draft_policy"] = {
+                "local_date": reservation["local_date"],
+                "slot_number": reservation["slot_number"],
+                "approval_reason": reservation["approval_reason"] or None,
+            }
+            try:
+                post = self.repository.create(
+                    workspace["project_id"],
+                    generated["title"],
+                    category,
+                    generated["content"],
+                    evidence,
+                    quota_reservation_id=str(reservation["reservation_id"]),
+                )
+            except RuntimeError as error:
+                raise APIException(
+                    500,
+                    "draft_quota_commit_failed",
+                    "The saved draft's daily quota could not be recorded",
+                ) from error
+            if post is None:
+                raise APIException(
+                    404,
+                    "workspace_project_not_found",
+                    "Project not found",
+                )
+            post_created = True
+            response = self._response(self._ensure_markdown(post, refresh=True))
+        finally:
+            if not post_created:
+                self.draft_quota.release(str(reservation["reservation_id"]))
         self.workspace_repository.remove_pending_change(
             project_id,
             focus_commit_hash,
         )
         return response
+
+    def automatic_draft_usage(self) -> dict[str, int | str | bool]:
+        return self.draft_quota.current_usage()
 
     def get(self, post_id: int) -> dict[str, Any]:
         post = self.repository.get(post_id)
@@ -294,6 +337,7 @@ class LinkedInPostService:
             evidence = json.loads(post["evidence_json"])
         except (json.JSONDecodeError, TypeError):
             evidence = {}
+        focus_change = evidence.get("focus_change") if isinstance(evidence, dict) else None
         return {
             "id": post["id"],
             "project_id": post["project_id"],
@@ -302,9 +346,21 @@ class LinkedInPostService:
             "category": post["category"],
             "output_language": evidence.get("output_language"),
             "focus_commit_hash": (
-                evidence.get("focus_change", {}).get("commit_hash")
-                if isinstance(evidence.get("focus_change"), dict)
+                focus_change.get("commit_hash")
+                if isinstance(focus_change, dict)
                 else None
+            ),
+            "focus_subject": (
+                focus_change.get("subject")
+                if isinstance(focus_change, dict)
+                and isinstance(focus_change.get("subject"), str)
+                else None
+            ),
+            "focus_changed_files": (
+                focus_change.get("changed_files", [])
+                if isinstance(focus_change, dict)
+                and isinstance(focus_change.get("changed_files"), list)
+                else []
             ),
             "content": post["content"],
             "markdown_path": post["markdown_path"],

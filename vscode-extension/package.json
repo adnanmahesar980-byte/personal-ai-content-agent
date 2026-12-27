@@ -20,6 +20,10 @@
       {
         "command": "personalAiLinkedInAgent.analyzeWorkspace",
         "title": "Personal AI LinkedIn Agent: Analyze Current Workspace"
+      },
+      {
+        "command": "personalAiLinkedInAgent.refreshStatus",
+        "title": "Personal AI LinkedIn Agent: Refresh Status"
       }
     ],
     "configuration": {
@@ -33,7 +37,7 @@
         "personalAiLinkedInAgent.autoDraftsEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "Automatically analyze trusted workspaces and create up to three local LinkedIn drafts per day from new meaningful Git commits."
+          "description": "Automatically analyze trusted workspaces on Git HEAD changes and create one standard local LinkedIn draft per day. A second requires explicit approval with a reason."
         }
       }
     }

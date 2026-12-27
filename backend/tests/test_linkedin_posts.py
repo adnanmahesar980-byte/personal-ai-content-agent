@@ -294,6 +294,109 @@ def test_ai_generation_requires_meaningful_commit_and_per_request_consent(
     assert "A verified technical milestone." in client.get(post["markdown_url"]).text
 
 
+def test_daily_generation_limit_requires_reasoned_second_draft_approval(
+    tmp_path,
+    monkeypatch,
+):
+    client, generator, _markdown_store = build_client(tmp_path)
+    commits = [
+        {
+            "commit_hash": "a" * 40,
+            "subject": "feat: establish baseline",
+            "changed_files": ["app.py"],
+        }
+    ]
+    monkeypatch.setattr(
+        "app.services.workspace_analyzer.WorkspaceAnalyzer._recent_commits",
+        staticmethod(lambda root: (commits, True)),
+    )
+    workspace_path = str(tmp_path / "sample-project")
+    baseline = client.post(
+        "/api/workspaces/analyze",
+        json={"workspace_path": workspace_path},
+    ).json()
+    commits.extend(
+        [
+            {
+                "commit_hash": "b" * 40,
+                "subject": "Implement API reliability",
+                "changed_files": ["backend/api.py"],
+            },
+            {
+                "commit_hash": "c" * 40,
+                "subject": "Add workspace validation",
+                "changed_files": ["backend/workspace.py"],
+            },
+            {
+                "commit_hash": "d" * 40,
+                "subject": "Integrate provider retries",
+                "changed_files": ["backend/provider.py"],
+            },
+        ]
+    )
+    analyzed = client.post(
+        "/api/workspaces/analyze",
+        json={"workspace_path": workspace_path},
+    ).json()
+    first_change = analyzed["pending_meaningful_changes"][0]
+    second_change = analyzed["pending_meaningful_changes"][1]
+    third_change = analyzed["pending_meaningful_changes"][2]
+
+    def generate(change, **extra):
+        return client.post(
+            "/api/linkedin-posts/generate",
+            json={
+                "category": "feature",
+                "project_id": baseline["project_id"],
+                "focus_commit_hash": change["commit_hash"],
+                "ai_consent": True,
+                **extra,
+            },
+        )
+
+    first = generate(first_change)
+    assert first.status_code == 201
+    usage_after_first = client.get("/api/linkedin-posts/automatic-usage")
+    assert usage_after_first.status_code == 200
+    assert usage_after_first.json()["drafts_used"] == 1
+    assert usage_after_first.json()["extra_approval_available"] is True
+
+    second_without_approval = generate(second_change)
+    assert second_without_approval.status_code == 429
+    assert second_without_approval.json()["error"]["code"] == (
+        "extra_draft_approval_required"
+    )
+
+    second_without_reason = generate(
+        second_change,
+        force_approve=True,
+    )
+    assert second_without_reason.status_code == 422
+    assert second_without_reason.json()["error"]["code"] == (
+        "draft_approval_reason_required"
+    )
+
+    second_with_approval = generate(
+        second_change,
+        force_approve=True,
+        approval_reason="Time-sensitive release milestone",
+    )
+    assert second_with_approval.status_code == 201
+    usage_after_second = client.get("/api/linkedin-posts/automatic-usage").json()
+    assert usage_after_second["drafts_used"] == 2
+    assert usage_after_second["extra_draft_used"] is True
+    assert second_with_approval.json()["can_regenerate"] is True
+
+    third_after_limit = generate(
+        third_change,
+        force_approve=True,
+        approval_reason="Another milestone",
+    )
+    assert third_after_limit.status_code == 429
+    assert third_after_limit.json()["error"]["code"] == "daily_draft_limit_reached"
+    assert len(generator.calls) == 2
+
+
 def test_manual_linkedin_post_rejects_blank_and_oversized_content(tmp_path):
     client, _generator, _markdown_store = build_client(tmp_path)
     blank = client.post(

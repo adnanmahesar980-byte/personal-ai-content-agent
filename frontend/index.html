@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Review your project, generate multilingual LinkedIn drafts, and create a local project report."
+      content="Review your project and prepare LinkedIn post drafts for manual publishing."
     />
     <title>Personal AI Content Agent</title>
     <link rel="stylesheet" href="/css/styles.css" />
@@ -22,9 +22,6 @@
         </a>
         <div class="header-status">
           <span class="eyebrow">Local workspace companion</span>
-          <p id="health-status" class="health-status" role="status" aria-live="polite">
-            Checking backend...
-          </p>
         </div>
       </header>
 
@@ -33,22 +30,33 @@
           <span class="nav-label">Workspace</span>
           <a href="#overview"><span>01</span>Overview</a>
           <a href="#analysis"><span>02</span>Project details</a>
-          <a href="#report"><span>03</span>Project report</a>
-          <a href="#posts"><span>04</span>LinkedIn drafts</a>
-          <a href="#settings"><span>05</span>Settings</a>
-          <p class="nav-note">Your workspace scan and reports stay on this computer.</p>
+          <a href="#posts"><span>03</span>LinkedIn drafts</a>
+          <a href="#settings"><span>04</span>Settings</a>
+          <p class="nav-note">Your drafts stay on this computer. You review and publish them yourself.</p>
         </nav>
 
         <div class="main-content">
           <p id="app-status" role="status" aria-live="polite"></p>
 
+          <div class="context-bar" aria-label="Selected project and local API status">
+            <p id="health-status" class="health-status" role="status" aria-live="polite">
+              Checking backend...
+            </p>
+            <label class="project-picker">
+              Selected project
+              <select id="workspace-select" aria-label="Select analyzed project">
+                <option value="">No analyzed projects</option>
+              </select>
+            </label>
+            <span id="workspace-connection" class="badge">Waiting for VS Code</span>
+          </div>
+
           <div class="page-heading">
             <div>
               <p class="eyebrow">Project workspace</p>
               <h1>Workspace dashboard</h1>
-              <p class="muted">Review project evidence, prepare a post, or create a detailed report.</p>
+              <p class="muted">Understand your project, generate an AI post, or write one yourself.</p>
             </div>
-            <span id="workspace-connection" class="badge">Waiting for VS Code</span>
           </div>
 
           <section id="overview" class="panel workspace-panel" aria-labelledby="overview-heading">
@@ -57,12 +65,6 @@
                 <p class="eyebrow">Current workspace</p>
                 <h2 id="overview-heading">Project overview</h2>
               </div>
-              <label class="project-picker">
-                Selected project
-                <select id="workspace-select" aria-label="Select analyzed project">
-                  <option value="">No analyzed projects</option>
-                </select>
-              </label>
             </div>
             <p id="workspace-path" class="muted workspace-path">
               Open a project in VS Code and run the agent extension's Analyze Current Workspace command.
@@ -82,8 +84,12 @@
               </div>
             </div>
             <p class="privacy-note">
-              Workspace analysis uses local project metadata. The project report includes the root README when available and is not sent to the AI provider.
+              Project analysis stays local. Only selected project and commit details are sent to the configured AI provider when generating an AI post. Nothing is published automatically.
             </p>
+            <section id="setup-checklist" class="setup-checklist" aria-labelledby="setup-heading" hidden>
+              <h3 id="setup-heading">Setup checklist</h3>
+              <ol id="setup-checklist-items"></ol>
+            </section>
           </section>
 
           <section id="analysis" class="panel" aria-labelledby="analysis-heading">
@@ -116,37 +122,21 @@
             </div>
           </section>
 
-          <section id="report" class="panel" aria-labelledby="report-heading">
-            <div class="section-heading">
-              <div>
-                <p class="eyebrow">Local project documentation</p>
-                <h2 id="report-heading">Detailed project report</h2>
-              </div>
-              <div class="report-actions">
-                <button id="generate-report" type="button" disabled>Generate report</button>
-                <a id="download-report" class="button-link secondary" href="/api/workspaces/report/markdown" hidden>
-                  Download Markdown
-                </a>
-              </div>
-            </div>
-            <p class="muted">
-              Refreshes the local metadata scan and creates one <code>data\project_report.md</code> for the selected project. It includes the root README, detected features, frontend, backend/API, technologies, setup, and tests. The README stays local and is not sent to the AI provider. Generating another report replaces this file.
-            </p>
-            <div id="project-report" class="report-content">
-              <p class="empty-state">Analyze a workspace, then generate its report.</p>
-            </div>
-          </section>
-
           <section id="posts" class="panel" aria-labelledby="posts-heading">
             <div class="section-heading">
               <div>
                 <p class="eyebrow">Human review before publishing</p>
                 <h2 id="posts-heading">LinkedIn drafts</h2>
               </div>
+              <button id="new-manual-draft" type="button" disabled title="Analyze a workspace before writing a post.">+ Write a Post Manually</button>
             </div>
             <p class="generation-help">
-              The VS Code extension automatically checks trusted open workspaces for new meaningful Git commits and can create up to three English drafts per day. Compact project and commit metadata is sent to your configured AI provider without per-draft prompts. Drafts stay local for your review; nothing is published automatically.
+              The VS Code extension watches trusted workspaces for Git changes. One automatic English draft is allowed each local day; a second requires your approval and a reason. Drafts stay local for your review; nothing is published automatically.
             </p>
+            <p id="draft-usage-status" class="draft-usage-status muted" role="status" aria-live="polite">
+              Loading today's draft allowance...
+            </p>
+            <div id="pending-change-list" class="pending-change-list"></div>
             <div id="post-list" class="post-list"></div>
           </section>
 
@@ -165,7 +155,7 @@
               </div>
               <div>
                 <h3>Markdown storage</h3>
-                <p class="muted">Post files are saved directly under <code>data\linkedin_posts\</code>. Project reports use <code>data\project_report.md</code>.</p>
+                <p class="muted">Your post drafts are saved as Markdown files under <code>data\linkedin_posts\</code>.</p>
               </div>
               <div>
                 <h3>Publishing</h3>
@@ -177,8 +167,40 @@
           <footer class="app-footer">Private by default · Review every draft · Publish manually</footer>
         </div>
       </div>
+      <dialog id="manual-draft-dialog" aria-labelledby="manual-draft-heading">
+        <form id="manual-draft-form" class="manual-draft-form">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">User-authored content</p>
+              <h2 id="manual-draft-heading">Write a post manually</h2>
+            </div>
+            <button id="close-manual-draft" class="secondary" type="button">Close</button>
+          </div>
+          <label>
+            Title
+            <input id="manual-draft-title" name="title" maxlength="160" required />
+          </label>
+          <label>
+            Category
+            <select id="manual-draft-category" name="category" required>
+              <option value="progress">Progress</option>
+              <option value="feature">Feature</option>
+              <option value="completion">Completion</option>
+            </select>
+          </label>
+          <label>
+            Post
+            <textarea id="manual-draft-content" name="content" maxlength="3000" required></textarea>
+          </label>
+          <p id="manual-draft-count" class="muted" aria-live="polite">0 / 3,000 characters</p>
+          <div class="record-actions">
+            <button type="submit">Save draft</button>
+            <button id="cancel-manual-draft" class="secondary" type="button">Cancel</button>
+          </div>
+        </form>
+      </dialog>
       <noscript>JavaScript is required to use the LinkedIn content dashboard.</noscript>
     </main>
-    <script src="/js/app.js"></script>
+    <script type="module" src="/js/app.js"></script>
   </body>
 </html>

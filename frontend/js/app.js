@@ -1,12 +1,25 @@
+import { request, RequestError } from "./api.js";
+
 const healthStatus = document.querySelector("#health-status");
 const appStatus = document.querySelector("#app-status");
 const workspaceSelect = document.querySelector("#workspace-select");
 const workspacePath = document.querySelector("#workspace-path");
 const workspaceConnection = document.querySelector("#workspace-connection");
 const postList = document.querySelector("#post-list");
-const reportContent = document.querySelector("#project-report");
-const generateReportButton = document.querySelector("#generate-report");
-const downloadReportLink = document.querySelector("#download-report");
+const pendingChangeList = document.querySelector("#pending-change-list");
+const draftUsageStatus = document.querySelector("#draft-usage-status");
+const setupChecklist = document.querySelector("#setup-checklist");
+const setupChecklistItems = document.querySelector("#setup-checklist-items");
+const newManualDraftButton = document.querySelector("#new-manual-draft");
+const manualDraftDialog = document.querySelector("#manual-draft-dialog");
+const manualDraftForm = document.querySelector("#manual-draft-form");
+const manualDraftTitle = document.querySelector("#manual-draft-title");
+const manualDraftContent = document.querySelector("#manual-draft-content");
+const manualDraftCount = document.querySelector("#manual-draft-count");
+let backendOnline = false;
+let providerConfigured = false;
+let workspaceAnalyzed = false;
+const viewIds = ["overview", "analysis", "posts", "settings"];
 const outputLanguages = [
   ["english", "English"],
   ["hindi", "Hindi (Devanagari)"],
@@ -14,36 +27,53 @@ const outputLanguages = [
   ["roman_urdu", "Roman Urdu"],
 ];
 
-class RequestError extends Error {
-  constructor(message, status, code) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
-
-async function request(path, options = {}) {
-  const headers = { ...options.headers };
-  if (options.body) {
-    headers["Content-Type"] = "application/json";
-  }
-  const response = await fetch(path, { ...options, headers });
-  if (response.status === 204) {
-    return null;
-  }
-  const payload = await response.json();
-  if (!response.ok) {
-    throw new RequestError(
-      payload.error?.message || `Request failed (${response.status})`,
-      response.status,
-      payload.error?.code,
-    );
-  }
-  return payload;
-}
-
 function showStatus(message) {
-  appStatus.textContent = message;
+  if (appStatus) {
+    appStatus.textContent = message || "";
+  }
+}
+
+function describeError(error, fallback) {
+  return error instanceof Error ? error.message : fallback;
+}
+
+function activateView() {
+  const requestedView = window.location.hash.slice(1);
+  const activeView = viewIds.includes(requestedView) ? requestedView : "overview";
+  for (const viewId of viewIds) {
+    const view = document.getElementById(viewId);
+    if (view) {
+      view.hidden = viewId !== activeView;
+    }
+  }
+  for (const link of document.querySelectorAll(".section-nav a")) {
+    if (link.hash === `#${activeView}`) {
+      link.setAttribute("aria-current", "page");
+    } else {
+      link.removeAttribute("aria-current");
+    }
+  }
+}
+
+function renderSetupChecklist() {
+  if (!setupChecklist || !setupChecklistItems) {
+    return;
+  }
+  const steps = [
+    ["Local API online", backendOnline],
+    ["AI provider configured", providerConfigured],
+    ["Workspace analyzed", workspaceAnalyzed],
+  ];
+  setupChecklist.hidden = steps.every(([, complete]) => complete);
+  setupChecklistItems.replaceChildren();
+  for (const [label, complete] of steps) {
+    const item = document.createElement("li");
+    item.textContent = label;
+    if (complete) {
+      item.className = "complete";
+    }
+    setupChecklistItems.append(item);
+  }
 }
 
 function makeButton(text, className = "") {
@@ -63,8 +93,12 @@ function makeEmpty(message) {
 
 function renderWorkspaces(workspaces, activeWorkspace) {
   workspaceSelect.replaceChildren();
-  generateReportButton.disabled = !activeWorkspace;
+  newManualDraftButton.disabled = !activeWorkspace;
+  newManualDraftButton.title = activeWorkspace
+    ? "Write and save your own post for the selected project."
+    : "Analyze and select a workspace before writing a post.";
   if (workspaces.length === 0) {
+    workspaceAnalyzed = false;
     const option = document.createElement("option");
     option.value = "";
     option.textContent = "No analyzed projects";
@@ -74,6 +108,7 @@ function renderWorkspaces(workspaces, activeWorkspace) {
       "Open a project in VS Code and run the agent extension's Analyze Current Workspace command.";
     workspaceConnection.textContent = "Waiting for VS Code";
     workspaceConnection.classList.remove("connected");
+    renderSetupChecklist();
     return;
   }
 
@@ -86,10 +121,18 @@ function renderWorkspaces(workspaces, activeWorkspace) {
     workspaceSelect.append(option);
   }
   if (activeWorkspace) {
+    workspaceAnalyzed = true;
     workspacePath.textContent = activeWorkspace.workspace_path;
     workspaceConnection.textContent = "Workspace analyzed";
     workspaceConnection.classList.add("connected");
+  } else {
+    workspaceAnalyzed = false;
+    workspacePath.textContent =
+      "Select an analyzed project to review its details and drafts.";
+    workspaceConnection.textContent = "No project selected";
+    workspaceConnection.classList.remove("connected");
   }
+  renderSetupChecklist();
 }
 
 function renderAnalysis(workspace) {
@@ -117,6 +160,13 @@ function renderAnalysis(workspace) {
     analysisDate.textContent = "";
     milestoneCount.textContent = "0";
     technologyCount.textContent = "0";
+    appendList(
+      moduleList,
+      [],
+      "Analyze a workspace to see files, modules, and components.",
+    );
+    appendList(routeList, [], "Analyze a workspace to see detected API routes.");
+    appendList(milestoneList, [], "Analyze a workspace to see recent development evidence.");
     return;
   }
 
@@ -189,43 +239,116 @@ function renderAnalysis(workspace) {
   );
 }
 
-function renderReport(report) {
-  reportContent.replaceChildren();
-  if (!report) {
-    const empty = document.createElement("p");
-    empty.className = "empty-state";
-    empty.textContent = "Analyze a workspace, then generate its report.";
-    reportContent.append(empty);
-    downloadReportLink.hidden = true;
+function renderDailyUsage(usage) {
+  if (!draftUsageStatus) {
+    return;
+  }
+  const approval = usage.extra_approval_available
+    ? " A second draft can be approved with a reason."
+    : usage.extra_draft_used
+      ? " Today's second draft has been used."
+      : usage.drafts_used >= usage.standard_daily_limit
+        ? " A second draft requires your approval and a reason."
+        : "";
+  draftUsageStatus.textContent =
+    `Today's generated drafts: ${usage.drafts_used} of ${usage.daily_maximum_with_approval}.${approval}`;
+}
+
+function renderPendingChanges(workspace, usage) {
+  pendingChangeList.replaceChildren();
+  const changes = workspace?.pending_meaningful_changes || [];
+  if (changes.length === 0) {
+    pendingChangeList.append(
+      makeEmpty("No new meaningful commits are waiting for a draft."),
+    );
     return;
   }
 
-  for (const section of report.sections) {
-    const content = document.createElement("pre");
-    content.className = "report-section-content";
-    content.textContent = section.content || "No details detected.";
-    if (section.title === "README.md (full text)") {
-      const details = document.createElement("details");
-      details.className = "report-section readme-section";
-      const summary = document.createElement("summary");
-      summary.className = "report-readme-summary";
-      summary.textContent = section.title;
-      details.append(summary, content);
-      reportContent.append(details);
-      continue;
+  for (const change of changes) {
+    const card = document.createElement("article");
+    card.className = "pending-change-card";
+    const heading = document.createElement("h3");
+    heading.textContent = change.subject;
+    const evidence = document.createElement("p");
+    evidence.className = "pending-change-meta";
+    evidence.textContent = [
+      change.commit_hash,
+      ...(change.changed_files || []),
+    ].join(" · ");
+    const stats = change.diff_stats;
+    if (stats) {
+      const diffSummary = document.createElement("p");
+      diffSummary.className = "pending-change-meta";
+      diffSummary.textContent =
+        `${stats.files_changed} file(s), +${stats.insertions}/-${stats.deletions} lines`;
+      card.append(heading, evidence, diffSummary);
+    } else {
+      card.append(heading, evidence);
     }
 
-    const card = document.createElement("article");
-    card.className = "report-section";
-    const heading = document.createElement("h3");
-    heading.textContent = section.title;
-    card.append(heading, content);
-    reportContent.append(card);
+    const generate = makeButton(
+      usage.drafts_used >= usage.standard_daily_limit
+        ? "Approve & Generate Post"
+        : "Generate Post",
+    );
+    generate.disabled =
+      usage.drafts_used >= usage.daily_maximum_with_approval;
+    generate.title = generate.disabled
+      ? "Today's two-draft maximum has been reached."
+      : usage.drafts_used >= usage.standard_daily_limit
+        ? "Requires a reason and your explicit approval."
+        : "Send compact project and commit metadata to the configured AI provider.";
+    generate.addEventListener("click", async () => {
+      let forceApprove = false;
+      let approvalReason = "";
+      if (usage.drafts_used >= usage.standard_daily_limit) {
+        approvalReason = window.prompt(
+          "Give a reason to approve today's second AI-generated draft:",
+        )?.trim() || "";
+        if (!approvalReason) {
+          showStatus("A reason is required to approve a second draft.");
+          return;
+        }
+        forceApprove = true;
+      }
+      const confirmation = window.confirm(
+        `Send the selected redacted commit metadata to your configured AI provider and save a local draft? ${
+          forceApprove
+            ? `This is today's second draft. Reason: ${approvalReason}`
+            : "This uses today's standard draft allowance."
+        } Source files and absolute workspace paths are not sent. Nothing will be published.`,
+      );
+      if (!confirmation) {
+        return;
+      }
+      generate.disabled = true;
+      try {
+        await request("/api/linkedin-posts/generate", {
+          method: "POST",
+          body: JSON.stringify({
+            category: "feature",
+            output_language: "english",
+            project_id: workspace.project_id,
+            focus_commit_hash: change.commit_hash,
+            ai_consent: true,
+            user_context: "",
+            force_approve: forceApprove,
+            approval_reason: approvalReason,
+          }),
+        });
+        showStatus("Local LinkedIn draft saved for your review.");
+        await refreshData();
+      } catch (error) {
+        showStatus(describeError(error, "Could not generate the draft."));
+        generate.disabled = false;
+      }
+    });
+    const actions = document.createElement("div");
+    actions.className = "record-actions";
+    actions.append(generate);
+    card.append(actions);
+    pendingChangeList.append(card);
   }
-
-  downloadReportLink.href = report.markdown_url;
-  downloadReportLink.hidden = false;
-  showStatus(`Report saved to ${report.report_path}.`);
 }
 
 function appendList(list, values, emptyMessage) {
@@ -292,6 +415,62 @@ function renderPosts(posts) {
     titleInput.readOnly = locked;
     contentInput.readOnly = locked;
 
+    const editorLayout = document.createElement("div");
+    editorLayout.className = "draft-editor-layout";
+    const editor = document.createElement("div");
+    editor.className = "draft-editor";
+    const characterCount = document.createElement("p");
+    characterCount.className = "muted character-count";
+    characterCount.setAttribute("aria-live", "polite");
+    const preview = document.createElement("aside");
+    preview.className = "linkedin-preview";
+    const previewLabel = document.createElement("p");
+    previewLabel.className = "eyebrow";
+    previewLabel.textContent = "LinkedIn preview";
+    const previewTitle = document.createElement("h4");
+    const previewBody = document.createElement("p");
+    previewBody.className = "linkedin-preview-body";
+    function updateDraftPreview() {
+      previewTitle.textContent = titleInput.value || "Post title";
+      const body = contentInput.value;
+      const truncated = body.length > 210;
+      previewBody.textContent = truncated
+        ? `${body.slice(0, 210).trimEnd()}…see more`
+        : body || "Your post preview will appear here.";
+      characterCount.textContent = `${body.length.toLocaleString()} / 3,000 characters`;
+    }
+    titleInput.addEventListener("input", updateDraftPreview);
+    contentInput.addEventListener("input", updateDraftPreview);
+    updateDraftPreview();
+    editor.append(
+      makeField("Title", titleInput),
+      makeField("Post", contentInput),
+      characterCount,
+    );
+    preview.append(previewLabel, previewTitle, previewBody);
+    editorLayout.append(editor, preview);
+
+    let evidenceDrawer;
+    if (post.focus_commit_hash) {
+      evidenceDrawer = document.createElement("details");
+      evidenceDrawer.className = "draft-evidence";
+      const summary = document.createElement("summary");
+      summary.textContent = "Git evidence";
+      const evidenceContent = document.createElement("div");
+      const commit = document.createElement("p");
+      commit.textContent = `Commit ${post.focus_commit_hash}`;
+      const subject = document.createElement("p");
+      subject.textContent = post.focus_subject || "Commit subject unavailable";
+      const paths = document.createElement("ul");
+      for (const changedPath of post.focus_changed_files || []) {
+        const pathItem = document.createElement("li");
+        pathItem.textContent = changedPath;
+        paths.append(pathItem);
+      }
+      evidenceContent.append(commit, subject, paths);
+      evidenceDrawer.append(summary, evidenceContent);
+    }
+
     const actions = document.createElement("div");
     actions.className = "record-actions";
     if (!locked) {
@@ -308,7 +487,7 @@ function renderPosts(posts) {
           showStatus("Post and Markdown file saved.");
           await refreshData();
         } catch (error) {
-          showStatus(error.message);
+          showStatus(describeError(error, "Could not save the post."));
         }
       });
       actions.append(save);
@@ -331,10 +510,10 @@ function renderPosts(posts) {
                 focus_commit_hash: post.focus_commit_hash,
               }),
             });
-            showStatus("Post regenerated in the selected language and saved.");
+            showStatus("Post regenerated and saved.");
             await refreshData();
           } catch (error) {
-            showStatus(error.message);
+            showStatus(describeError(error, "Could not regenerate the post."));
           }
         });
         actions.append(regenerate);
@@ -379,7 +558,7 @@ function renderPosts(posts) {
           await refreshData();
           showStatus("Post status and Markdown file updated.");
         } catch (error) {
-          showStatus(error.message);
+          showStatus(describeError(error, "Could not update the post status."));
         }
       });
       const markPosted = makeButton("I posted this", "secondary");
@@ -395,7 +574,7 @@ function renderPosts(posts) {
           showStatus("Marked as posted locally. LinkedIn publication was not verified.");
           await refreshData();
         } catch (error) {
-          showStatus(error.message);
+          showStatus(describeError(error, "Could not update the post status."));
         }
       });
       actions.append(saveLater, markPosted);
@@ -411,7 +590,7 @@ function renderPosts(posts) {
         showStatus("Post and Markdown file deleted.");
         await refreshData();
       } catch (error) {
-        showStatus(error.message);
+        showStatus(describeError(error, "Could not delete the post."));
       }
     });
     actions.append(remove);
@@ -419,34 +598,57 @@ function renderPosts(posts) {
       heading,
       metadata,
       fileLocation,
-      makeField("Title", titleInput),
-      makeField("Post", contentInput),
-      actions,
     );
+    if (evidenceDrawer) {
+      card.append(evidenceDrawer);
+    }
+    card.append(editorLayout, actions);
     postList.append(card);
   }
 }
 
 async function refreshHealth() {
+  if (!healthStatus) {
+    return;
+  }
   try {
     const health = await request("/api/health");
+    backendOnline = true;
     healthStatus.textContent = `Online · ${health.environment}`;
     healthStatus.classList.add("online");
     healthStatus.classList.remove("offline");
   } catch (error) {
+    backendOnline = false;
     healthStatus.textContent = "Offline · Start the backend";
     healthStatus.classList.add("offline");
     healthStatus.classList.remove("online");
   }
+  renderSetupChecklist();
 }
 
 async function refreshData() {
   try {
-    const [workspaces, posts, settings] = await Promise.all([
+    const [workspaces, posts, settings, usage] = await Promise.all([
       request("/api/workspaces"),
       request("/api/linkedin-posts"),
       request("/api/settings/ai-provider"),
+      request("/api/linkedin-posts/automatic-usage"),
     ]);
+    if (
+      !Array.isArray(workspaces) ||
+      !Array.isArray(posts) ||
+      !settings ||
+      typeof settings !== "object" ||
+      Array.isArray(settings) ||
+      !usage ||
+      typeof usage !== "object" ||
+      Array.isArray(usage)
+    ) {
+      throw new RequestError(
+        "The server returned invalid dashboard data.",
+        200,
+      );
+    }
     let activeWorkspace = null;
     try {
       activeWorkspace = await request("/api/workspaces/active");
@@ -457,12 +659,16 @@ async function refreshData() {
     }
     renderWorkspaces(workspaces, activeWorkspace);
     renderAnalysis(activeWorkspace);
+    renderDailyUsage(usage);
+    renderPendingChanges(activeWorkspace, usage);
     renderPosts(posts);
+    providerConfigured = settings.configured === true;
     document.querySelector("#ai-provider-status").textContent = settings.configured
       ? `${settings.provider} · ${settings.model} · Configured`
       : `${settings.provider} · Not configured. Set the provider URL, key, and model in .env.`;
+    renderSetupChecklist();
   } catch (error) {
-    showStatus(error.message);
+    showStatus(describeError(error, "Could not load dashboard data."));
   }
 }
 
@@ -477,25 +683,55 @@ workspaceSelect.addEventListener("change", async () => {
     showStatus("Selected project activated.");
     await refreshData();
   } catch (error) {
-    showStatus(error.message);
+    showStatus(describeError(error, "Could not select that project."));
   }
 });
 
-generateReportButton.addEventListener("click", async () => {
-  generateReportButton.disabled = true;
-  generateReportButton.textContent = "Building report...";
+newManualDraftButton.addEventListener("click", () => {
+  if (!newManualDraftButton.disabled) {
+    manualDraftDialog.showModal();
+    manualDraftTitle.focus();
+  }
+});
+
+for (const closeButton of [
+  document.querySelector("#close-manual-draft"),
+  document.querySelector("#cancel-manual-draft"),
+]) {
+  closeButton.addEventListener("click", () => manualDraftDialog.close());
+}
+
+manualDraftContent.addEventListener("input", () => {
+  manualDraftCount.textContent =
+    `${manualDraftContent.value.length.toLocaleString()} / 3,000 characters`;
+});
+
+manualDraftForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const submitButton = manualDraftForm.querySelector('button[type="submit"]');
+  submitButton.disabled = true;
   try {
-    const report = await request("/api/workspaces/report", { method: "POST" });
-    renderReport(report);
+    await request("/api/linkedin-posts", {
+      method: "POST",
+      body: JSON.stringify({
+        title: manualDraftTitle.value,
+        category: document.querySelector("#manual-draft-category").value,
+        content: manualDraftContent.value,
+      }),
+    });
+    manualDraftDialog.close();
+    manualDraftForm.reset();
+    manualDraftCount.textContent = "0 / 3,000 characters";
+    showStatus("Manual draft saved locally.");
+    await refreshData();
   } catch (error) {
-    showStatus(error.message);
+    showStatus(describeError(error, "Could not save the manual draft."));
   } finally {
-    generateReportButton.disabled = false;
-    generateReportButton.textContent = "Generate report";
+    submitButton.disabled = false;
   }
 });
-
-workspaceSelect.addEventListener("change", () => renderReport(null));
 
 refreshHealth();
 refreshData();
+window.addEventListener("hashchange", activateView);
+activateView();

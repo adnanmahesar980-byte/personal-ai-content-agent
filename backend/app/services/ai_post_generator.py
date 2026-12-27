@@ -236,22 +236,29 @@ class AIPostGenerator:
         output_language: str = "english",
         focus_change: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        changes = [
-            {
+        focus_changes = [focus_change] if focus_change else analysis["recent_changes"]
+        changes: list[dict[str, Any]] = []
+        for change in focus_changes:
+            change_evidence: dict[str, Any] = {
                 "subject": change["subject"],
                 "changed_files": change["changed_files"],
             }
-            for change in (
-                [focus_change]
-                if focus_change
-                else analysis["recent_changes"]
-            )
-        ]
+            diff_stats = change.get("diff_stats")
+            if isinstance(diff_stats, dict):
+                change_evidence["diff_stats"] = {
+                    key: value
+                    for key, value in diff_stats.items()
+                    if key in {"files_changed", "insertions", "deletions"}
+                    and isinstance(value, int)
+                    and value >= 0
+                }
+            changes.append(change_evidence)
         focus = (
             {
                 "commit_hash": focus_change["commit_hash"],
                 "subject": focus_change["subject"],
                 "changed_files": focus_change["changed_files"],
+                "diff_stats": focus_change.get("diff_stats"),
             }
             if focus_change
             else None

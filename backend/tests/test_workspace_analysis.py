@@ -16,7 +16,7 @@ def build_client(tmp_path):
     application.dependency_overrides[get_workspace_service] = lambda: WorkspaceService(
         WorkspaceAnalysisRepository(database),
         WorkspaceAnalyzer(),
-        tmp_path / "project_report.md",
+        tmp_path / "reports",
     )
     return TestClient(application)
 
@@ -167,7 +167,56 @@ def test_analysis_offers_only_new_meaningful_git_commits(tmp_path, monkeypatch):
     assert routine_scan.json()["pending_meaningful_changes"] == [meaningful_commit]
 
 
-def test_project_report_covers_readme_architecture_and_saves_one_markdown_file(
+def test_analysis_uses_diff_stats_for_short_commit_subjects(tmp_path, monkeypatch):
+    client = build_client(tmp_path)
+    workspace = tmp_path / "short-subject-project"
+    workspace.mkdir()
+    (workspace / "app.py").write_text("app = True\n", encoding="utf-8")
+    baseline_commit = {
+        "commit_hash": "1" * 40,
+        "subject": "feat: establish baseline",
+        "changed_files": ["app.py"],
+    }
+    substantial_short_commit = {
+        "commit_hash": "2" * 40,
+        "subject": "update",
+        "changed_files": ["backend/api.py"],
+        "diff_stats": {"files_changed": 1, "insertions": 8, "deletions": 4},
+    }
+    small_routine_commit = {
+        "commit_hash": "3" * 40,
+        "subject": "update",
+        "changed_files": ["backend/api.py"],
+        "diff_stats": {"files_changed": 1, "insertions": 2, "deletions": 1},
+    }
+    commits = [baseline_commit]
+    monkeypatch.setattr(
+        "app.services.workspace_analyzer.WorkspaceAnalyzer._recent_commits",
+        staticmethod(lambda root: (commits, True)),
+    )
+    first_scan = client.post(
+        "/api/workspaces/analyze",
+        json={"workspace_path": str(workspace)},
+    )
+    assert first_scan.status_code == 200
+    commits[:] = [
+        substantial_short_commit,
+        small_routine_commit,
+        baseline_commit,
+    ]
+
+    next_scan = client.post(
+        "/api/workspaces/analyze",
+        json={"workspace_path": str(workspace)},
+    )
+
+    assert next_scan.status_code == 200
+    assert next_scan.json()["pending_meaningful_changes"] == [
+        substantial_short_commit
+    ]
+
+
+def test_project_report_covers_readme_architecture_and_saves_per_project_markdown(
     tmp_path,
 ):
     client = build_client(tmp_path)
@@ -209,7 +258,40 @@ def test_project_report_covers_readme_architecture_and_saves_one_markdown_file(
     assert "frontend/src/App.tsx" in sections["Frontend"]
     assert "GET /api/report" in sections["Backend and API"]
     assert "Run `python -m pytest`." in sections["Tests and verification"]
-    assert (tmp_path / "project_report.md").is_file()
+    project_id = analyzed.json()["project_id"]
+    report_filename = f"report-project_{project_id}_report.md"
+    assert (tmp_path / "reports" / report_filename).is_file()
     downloaded = client.get(report.json()["markdown_url"])
     assert downloaded.status_code == 200
+    assert downloaded.headers["content-disposition"].endswith(
+        f'filename="{report_filename}"'
+    )
     assert "# Project Report: report-project" in downloaded.text
+
+    second_workspace = tmp_path / "report project"
+    second_workspace.mkdir()
+    (second_workspace / "README.md").write_text(
+        "# Another project\n\nA separate sample project.\n",
+        encoding="utf-8",
+    )
+    second_analyzed = client.post(
+        "/api/workspaces/analyze",
+        json={"workspace_path": str(second_workspace)},
+    )
+    assert second_analyzed.status_code == 200
+    second_report = client.post("/api/workspaces/report")
+    assert second_report.status_code == 200
+    second_project_id = second_analyzed.json()["project_id"]
+    second_report_filename = f"report-project_{second_project_id}_report.md"
+    assert second_project_id != project_id
+    assert second_report_filename != report_filename
+    assert (tmp_path / "reports" / second_report_filename).is_file()
+    assert (tmp_path / "reports" / report_filename).is_file()
+
+    activated = client.put(f"/api/workspaces/{project_id}/activate")
+    assert activated.status_code == 200
+    first_download = client.get(report.json()["markdown_url"])
+    assert first_download.headers["content-disposition"].endswith(
+        f'filename="{report_filename}"'
+    )
+    assert "# Project Report: report-project" in first_download.text

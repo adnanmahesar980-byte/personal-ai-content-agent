@@ -65,6 +65,35 @@ _MAX_FILES = 400
 _MAX_DIRECTORIES = 1200
 _MAX_FILE_BYTES = 512_000
 _MAX_GIT_COMMITS = 30
+_MIN_MEANINGFUL_DIFF_LINES = 12
+_PROGRESS_FILE_SUFFIXES = {
+    ".cfg",
+    ".css",
+    ".html",
+    ".ini",
+    ".js",
+    ".jsx",
+    ".json",
+    ".md",
+    ".py",
+    ".rs",
+    ".sql",
+    ".toml",
+    ".ts",
+    ".tsx",
+    ".txt",
+    ".yml",
+    ".yaml",
+}
+_LOCKFILE_NAMES = {
+    "cargo.lock",
+    "package-lock.json",
+    "poetry.lock",
+    "pnpm-lock.yaml",
+    "requirements.lock",
+    "uv.lock",
+    "yarn.lock",
+}
 _SECRET_PATTERN = re.compile(
     r"(?i)(api[_ -]?key|access[_ -]?token|refresh[_ -]?token|"
     r"password|passwd|client[_ -]?secret|secret|authorization)"
@@ -111,11 +140,31 @@ class WorkspaceAnalysisError(Exception):
 def is_meaningful_progress(change: dict[str, Any]) -> bool:
     subject = str(change.get("subject", "")).strip()
     changed_files = change.get("changed_files", [])
-    return bool(
-        subject
-        and _MEANINGFUL_PROGRESS_SUBJECT.search(subject)
-        and isinstance(changed_files, list)
-        and changed_files
+    if not subject or not isinstance(changed_files, list) or not changed_files:
+        return False
+    has_meaningful_subject = bool(
+        _MEANINGFUL_PROGRESS_SUBJECT.search(subject)
+        and not _TRIVIAL_COMMIT.fullmatch(subject)
+    )
+    return has_meaningful_subject or _has_substantial_diff(change)
+
+
+def _has_substantial_diff(change: dict[str, Any]) -> bool:
+    stats = change.get("diff_stats")
+    changed_files = change.get("changed_files")
+    if not isinstance(stats, dict) or not isinstance(changed_files, list):
+        return False
+    insertions = stats.get("insertions")
+    deletions = stats.get("deletions")
+    if not isinstance(insertions, int) or not isinstance(deletions, int):
+        return False
+    if insertions + deletions < _MIN_MEANINGFUL_DIFF_LINES:
+        return False
+    return any(
+        Path(path).suffix.lower() in _PROGRESS_FILE_SUFFIXES
+        and Path(path).name.lower() not in _LOCKFILE_NAMES
+        for path in changed_files
+        if isinstance(path, str)
     )
 
 
@@ -171,7 +220,7 @@ class WorkspaceAnalyzer:
         meaningful_changes = [
             change
             for change in recent_changes
-            if not _TRIVIAL_COMMIT.fullmatch(change["subject"].strip())
+            if is_meaningful_progress(change)
         ]
         commits = [change["subject"] for change in meaningful_changes]
         folders = sorted(
@@ -213,8 +262,8 @@ class WorkspaceAnalyzer:
             "analysis_scope": (
                 "Bounded file names, dependency manifests, Python imports and route "
                 "declarations, JavaScript/TypeScript component names, and redacted Git "
-                "subjects and changed paths. Source file bodies are not retained or sent "
-                "to the AI provider."
+                "subjects, changed paths, and diff statistics. Source file bodies are "
+                "not retained or sent to the AI provider."
             ),
         }
 
@@ -550,11 +599,59 @@ class WorkspaceAnalyzer:
                     for path in paths.stdout.split("\0")
                     if path and not _is_sensitive_path(path)
                 ][:40]
+            try:
+                numstat = subprocess.run(
+                    [
+                        "git",
+                        "-C",
+                        str(root),
+                        "show",
+                        "--format=",
+                        "--numstat",
+                        "--no-ext-diff",
+                        "--no-textconv",
+                        commit_hash,
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=10,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise WorkspaceAnalysisError(
+                    "Git diff-stat analysis exceeded its time limit"
+                ) from error
+            except (subprocess.CalledProcessError, OSError):
+                diff_stats = {
+                    "files_changed": 0,
+                    "insertions": 0,
+                    "deletions": 0,
+                }
+            else:
+                stat_paths: set[str] = set()
+                insertions = 0
+                deletions = 0
+                for stat_line in numstat.stdout.splitlines():
+                    fields = stat_line.split("\t", maxsplit=2)
+                    if len(fields) != 3 or _is_sensitive_path(fields[2]):
+                        continue
+                    stat_paths.add(fields[2].replace("\\", "/"))
+                    if fields[0].isdigit() and fields[1].isdigit():
+                        insertions += int(fields[0])
+                        deletions += int(fields[1])
+                diff_stats = {
+                    "files_changed": len(stat_paths),
+                    "insertions": insertions,
+                    "deletions": deletions,
+                }
             commits.append(
                 {
                     "commit_hash": commit_hash,
                     "subject": _redact_commit(subject.strip()),
                     "changed_files": changed_files,
+                    "diff_stats": diff_stats,
                 }
             )
         return commits, True

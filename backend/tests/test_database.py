@@ -38,9 +38,10 @@ def test_migrations_are_idempotent_and_create_linkedin_agent_tables(database):
         "activity_logs",
         "linkedin_post_drafts",
         "workspace_analyses",
+        "automatic_draft_reservations",
     }.issubset(tables)
     assert {"title", "project_id", "category", "markdown_path", "evidence_json"} <= post_columns
-    assert [row["version"] for row in versions] == [1, 2, 3]
+    assert [row["version"] for row in versions] == [1, 2, 3, 4]
 
 
 def test_transaction_rolls_back_and_legacy_foreign_keys_remain_enforced(database):
@@ -97,7 +98,7 @@ def test_new_migration_preserves_existing_productivity_and_post_data(tmp_path):
 
     assert task["title"] == "Keep this legacy task"
     assert post["content"] == "Keep this legacy post"
-    assert [row["version"] for row in versions] == [1, 2, 3]
+    assert [row["version"] for row in versions] == [1, 2, 3, 4]
 
 
 def test_backup_is_a_restorable_database_copy(database, tmp_path):

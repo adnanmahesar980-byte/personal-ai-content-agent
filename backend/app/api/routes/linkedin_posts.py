@@ -11,6 +11,7 @@ from app.schemas.linkedin_posts import (
     LinkedInPostResponse,
     LinkedInPostStatusUpdate,
     LinkedInPostUpdate,
+    AutomaticDraftUsageResponse,
 )
 from app.services.linkedin_post_service import LinkedInPostService
 
@@ -25,6 +26,16 @@ LinkedInPostServiceDependency = Annotated[
 @router.get("", response_model=list[LinkedInPostResponse])
 def list_linkedin_posts(service: LinkedInPostServiceDependency) -> list[dict]:
     return service.list()
+
+
+@router.get(
+    "/automatic-usage",
+    response_model=AutomaticDraftUsageResponse,
+)
+def get_automatic_draft_usage(
+    service: LinkedInPostServiceDependency,
+) -> dict:
+    return service.automatic_draft_usage()
 
 
 @router.post(
@@ -55,6 +66,8 @@ def generate_linkedin_post(
         payload.focus_commit_hash,
         payload.ai_consent,
         payload.user_context,
+        payload.force_approve,
+        payload.approval_reason,
     )
 
 

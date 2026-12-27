@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from app.api.errors import APIException
-from app.config import PROJECT_REPORT_PATH, PROJECT_ROOT
+from app.config import PROJECT_REPORTS_DIR, PROJECT_ROOT
 from app.database.repositories.workspace_analyses import WorkspaceAnalysisRepository
 from app.services.workspace_analyzer import (
     WorkspaceAnalysisError,
@@ -25,11 +25,11 @@ class WorkspaceService:
         self,
         repository: WorkspaceAnalysisRepository,
         analyzer: WorkspaceAnalyzer,
-        report_path: str | Path = PROJECT_REPORT_PATH,
+        reports_directory: str | Path = PROJECT_REPORTS_DIR,
     ) -> None:
         self.repository = repository
         self.analyzer = analyzer
-        self.report_path = Path(report_path)
+        self.reports_directory = Path(reports_directory)
 
     def analyze(self, workspace_path: str) -> dict[str, Any]:
         try:
@@ -132,23 +132,32 @@ class WorkspaceService:
         sections = self._report_sections(workspace, readme, readme_warning)
         generated_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         markdown = self._render_report(workspace["project_name"], generated_at, sections)
-        self._save_report(markdown)
+        report_path = self._report_path(
+            workspace["project_name"],
+            workspace["project_id"],
+        )
+        self._save_report(report_path, markdown)
         try:
-            report_path = self.report_path.resolve().relative_to(
+            relative_report_path = report_path.resolve().relative_to(
                 PROJECT_ROOT.resolve()
             ).as_posix()
         except ValueError:
-            report_path = self.report_path.name
+            relative_report_path = report_path.name
         return {
             "project_name": workspace["project_name"],
-            "report_path": report_path,
+            "report_path": relative_report_path,
             "markdown_url": "/api/workspaces/report/markdown",
             "sections": sections,
         }
 
     def markdown_report(self) -> str:
+        workspace = self.active()
+        report_path = self._report_path(
+            workspace["project_name"],
+            workspace["project_id"],
+        )
         try:
-            return self.report_path.read_text(encoding="utf-8")
+            return report_path.read_text(encoding="utf-8")
         except FileNotFoundError as error:
             raise APIException(
                 404,
@@ -161,6 +170,18 @@ class WorkspaceService:
                 "project_report_read_failed",
                 "The project report could not be read",
             ) from error
+
+    def markdown_report_filename(self) -> str:
+        workspace = self.active()
+        return self._report_path(
+            workspace["project_name"],
+            workspace["project_id"],
+        ).name
+
+    def _report_path(self, project_name: str, project_id: int) -> Path:
+        slug = re.sub(r"[^a-zA-Z0-9]+", "-", project_name.strip().lower()).strip("-")
+        slug = slug[:80] or "project"
+        return self.reports_directory / f"{slug}_{project_id}_report.md"
 
     @staticmethod
     def _read_readme(workspace_path: str) -> tuple[str, str]:
@@ -330,21 +351,22 @@ class WorkspaceService:
             )
         return "\n".join(parts).rstrip() + "\n"
 
-    def _save_report(self, content: str) -> None:
+    def _save_report(self, report_path: Path, content: str) -> None:
         temporary_path: Path | None = None
         try:
+            report_path.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(
                 mode="w",
                 encoding="utf-8",
                 newline="\n",
-                dir=self.report_path.parent,
+                dir=report_path.parent,
                 prefix=".project-report-",
                 suffix=".tmp",
                 delete=False,
             ) as temporary_file:
                 temporary_path = Path(temporary_file.name)
                 temporary_file.write(content)
-            os.replace(temporary_path, self.report_path)
+            os.replace(temporary_path, report_path)
         except OSError as error:
             if temporary_path and temporary_path.exists():
                 temporary_path.unlink()
